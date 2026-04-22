@@ -1,10 +1,12 @@
-from fastapi import APIRouter, status, Depends, HTTPException
+from fastapi import APIRouter, status, Depends, HTTPException, Body
+from fastapi.security import HTTPBearer
 from sqlalchemy import select
 
 from auth.password import hash_password, verify_password
+from auth.jwt import create_access_token, verify_user
 from database.connection import get_session
-from user.models import User
-from user.request import SignUpRequest, LogInRequest
+from user.models import User, HealthProfile
+from user.request import SignUpRequest, LogInRequest, HealthProfileRequest
 from user.response import UserResponse
 
 
@@ -80,4 +82,41 @@ async def login_handler(
         )
     
     # 4) JWT(JSON Web Token) 발급
-    return
+    access_token = create_access_token(user_id=user.id)
+    return {"access_token": access_token}
+
+@router.post(
+    "/health-profiles",
+    summary="건강 프로필 생성 API",
+    status_code=status.HTTP_201_CREATED
+)
+async def create_health_profile_handler(
+    # 클라이언트가 보낸 Authorization Header를 읽어줌 
+    user_id = Depends(verify_user),
+    # 1) 건강 데이터 입력
+    body: HealthProfileRequest = Body(...),
+    session = Depends(get_session),
+):
+    # 2) 건강 프로필 중복 검사
+    stmt = (
+        select(HealthProfile)
+        .where(HealthProfile.user_id == user_id)
+    )
+    result = await session.execute(stmt)
+    existing_profile = result.scalar()
+    if existing_profile:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="이미 건강 프로필이 존재합니다.",
+        )
+    
+    # 3) 건강 프로필 생성 & 저장
+    profile_data: dict = body.model_dump()
+    new_profile = HealthProfile(user_id=user_id, **profile_data)
+
+    session.add(new_profile)
+    await session.commit()
+    await session.refresh(new_profile)
+
+    # 4) 응답
+    return new_profile

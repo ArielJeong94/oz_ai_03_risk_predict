@@ -45,3 +45,4 @@ tmp/
 temp/
 
 auth/
+config.py
